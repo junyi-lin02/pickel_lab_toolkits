@@ -81,7 +81,8 @@ export default async function handler(
     request.method === "POST"
   ) {
     const action = request.body?.action ?? "save";
-    if (action === "archive" || action === "restore") return handleArchiveAction(request, response);
+    if (action === "restore") return response.status(409).json({error:"Reload the page before restoring an archive. Restore now removes the selected archive."});
+    if (action === "archive" || action === "restore_move") return handleArchiveAction(request, response);
     if (action !== "save") return response.status(400).json({error:"Invalid operation."});
     return handleSave(
       request,

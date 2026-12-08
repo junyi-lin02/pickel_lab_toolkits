@@ -2982,7 +2982,7 @@ function openArchiveAction(action) {
   const restoring = action === "restore";
   document.querySelector("#archive-action-title").textContent = restoring ? "Make archive current?" : "Archive current availability";
   document.querySelector("#archive-action-description").textContent = restoring
-    ? 'All current availability will be permanently overwritten without an automatic backup. The selected archive will remain unchanged.'
+    ? 'All current availability will be permanently overwritten without an automatic backup. The selected archive will be removed from Archives after a successful restore.'
     : 'Save a read-only snapshot of all submitted availability, then clear Current Availability for new submissions.';
   document.querySelector("#archive-action-label").textContent = restoring ? "Type OVERWRITE CURRENT to confirm" : "Archive name";
   archiveInput.placeholder = restoring ? "OVERWRITE CURRENT" : "Fall 2026";
@@ -2995,7 +2995,7 @@ async function submitArchiveAction(event) {
   if (archiveBusy || memberSaveBusy || availabilityRevision === null) return;
   const action = pendingArchiveAction;
   const value = archiveInput.value.trim();
-  const body = {action,revision:availabilityRevision};
+  const body = {action: action === "restore" ? "restore_move" : action,revision:availabilityRevision};
   if (action === "archive") {
     if (!value || value.length > 100) { archiveError.textContent = "Enter an archive name."; return; }
     body.name = value;
@@ -3017,7 +3017,7 @@ async function submitArchiveAction(event) {
     viewedArchiveId = null;
     viewedArchiveName = null;
     const loaded = await loadAvailability(null);
-    if (loaded) setStatus(action === "archive" ? "Archive saved. Current availability has been cleared." : "Archive restored as current. Previous current availability was overwritten.");
+    if (loaded) setStatus(action === "archive" ? "Archive saved. Current availability has been cleared." : "Archive moved to current and removed from Archives. Previous current availability was overwritten.");
     else setStatus("Operation succeeded, but the display could not reload. Refresh the page.");
   } catch (error) {
     archiveError.textContent = error.message || "Operation failed. Please reload and check the archive list before retrying.";
