@@ -201,6 +201,24 @@ let memberUpdatedAt = {};
 let activeDetailsCell =
   null;
 
+let viewedArchiveId = null;
+let viewedArchiveName = null;
+let availabilityRevision = null;
+let archiveList = [];
+let archiveBusy = false;
+let memberSaveBusy = false;
+const archiveButton = document.querySelector("#archive-current");
+const restoreButton = document.querySelector("#restore-archive");
+const returnCurrentButton = document.querySelector("#return-current");
+const archiveHeading = document.querySelector("#availability-view-label");
+const archiveListElement = document.querySelector("#availability-archive-list");
+const archiveDialog = document.querySelector("#archive-action-dialog");
+const archiveForm = document.querySelector("#archive-action-form");
+const archiveInput = document.querySelector("#archive-action-input");
+const archiveError = document.querySelector("#archive-action-error");
+const archiveSubmit = document.querySelector("#archive-action-submit");
+let pendingArchiveAction = null;
+
 /* =========================================================
    Rectangle-drag state
    ========================================================= */
@@ -227,6 +245,8 @@ async function initialize() {
   initializeTimeZone();
 
   attachEventListeners();
+  attachArchiveListeners();
+  updateArchiveControls();
 
   updateSelectedColorButton();
 
@@ -675,7 +695,9 @@ async function availabilityRequest(
    Load data
    ========================================================= */
 
-async function loadAvailability() {
+async function loadAvailability(targetArchive = viewedArchiveId) {
+  availabilityRevision = null;
+  updateArchiveControls();
   setStatus(
     "Loading availability..."
   );
@@ -683,12 +705,19 @@ async function loadAvailability() {
   try {
     const payload =
       await availabilityRequest(
-        AVAILABILITY_API_URL,
+        AVAILABILITY_API_URL + (targetArchive ? "?archive=" + encodeURIComponent(targetArchive) : ""),
         {
           method: "GET",
         }
       );
 
+    if (!Number.isSafeInteger(payload.revision) || !Array.isArray(payload.archives)) {
+      throw new Error("Availability archive service is not ready. Reload the page.");
+    }
+    availabilityRevision = payload.revision;
+    viewedArchiveId = payload.archive_id || null;
+    viewedArchiveName = payload.archive_name || null;
+    archiveList = payload.archives;
     allSlots =
       Array.isArray(
         payload.slots
@@ -747,7 +776,10 @@ async function loadAvailability() {
       selectMember("");
     }
 
+    renderArchiveList();
+    updateArchiveControls();
     setStatus("");
+    return true;
   } catch (error) {
     console.error(
       "Could not load availability:",
@@ -766,6 +798,7 @@ async function loadAvailability() {
     updateMemberOptions();
 
     selectMember("");
+    updateArchiveControls();
 
     if (
       error?.message !==
@@ -776,6 +809,7 @@ async function loadAvailability() {
         "Could not load availability."
       );
     }
+    return false;
   }
 }
 
@@ -912,9 +946,16 @@ function selectMember(
         : "No availability responses have been submitted yet.";
   }
 
+  if (viewedArchiveId) {
+    editorControls.classList.add("hidden");
+    modeMessage.textContent = currentMember
+      ? `Read-only archive: ${viewedArchiveName} · ${currentMember}`
+      : `Read-only archive: ${viewedArchiveName} · ${members.length} members. Click a time slot for details.`;
+  }
   updateLastUpdatedMessage();
 
   renderTable();
+  updateArchiveControls();
 }
 
 /* =========================================================
@@ -1003,6 +1044,7 @@ function formatUpdatedTime(
    ========================================================= */
 
 function openNameDialog() {
+  if (viewedArchiveId || archiveBusy || availabilityRevision === null) return;
   nameError.textContent = "";
 
   newMemberNameInput.value = "";
@@ -1165,6 +1207,10 @@ function renderTable() {
         );
       }
 
+      if (viewedArchiveId && currentMember) {
+        cell.disabled = true;
+        cell.classList.remove("editable");
+      }
       tableElement.appendChild(
         cell
       );
@@ -1259,6 +1305,7 @@ function renderEditableCell(
 function handleTablePointerDown(
   event
 ) {
+  if (archiveBusy || memberSaveBusy || availabilityRevision === null || (viewedArchiveId && currentMember)) return;
   if (!currentMember) {
     return;
   }
@@ -2285,7 +2332,7 @@ function updateSelectedColorButton() {
 }
 
 function clearCurrentAvailability() {
-  if (!currentMember) {
+  if (viewedArchiveId || archiveBusy || !currentMember) {
     return;
   }
 
@@ -2305,7 +2352,7 @@ function clearCurrentAvailability() {
    ========================================================= */
 
 async function saveAvailability() {
-  if (!currentMember) {
+  if (viewedArchiveId || archiveBusy || memberSaveBusy || availabilityRevision === null || !currentMember) {
     return;
   }
 
@@ -2373,7 +2420,7 @@ async function saveAvailability() {
           JSON.stringify({
             person_name:
               currentMember,
-
+            revision: availabilityRevision,
             slots,
           }),
       }
@@ -2382,7 +2429,8 @@ async function saveAvailability() {
     const savedMember =
       currentMember;
 
-    await loadAvailability();
+    const loaded = await loadAvailability(null);
+    if (!loaded) return;
 
     if (
       members.includes(
@@ -2420,6 +2468,7 @@ async function saveAvailability() {
 function setSaveBusy(
   isBusy
 ) {
+  memberSaveBusy = isBusy;
   saveButton.disabled =
     isBusy;
 
@@ -2446,6 +2495,7 @@ function setSaveBusy(
     isBusy
       ? "Saving..."
       : "Save Availability";
+  updateArchiveControls();
 }
 
 /* =========================================================
@@ -2842,4 +2892,140 @@ function setStatus(
 ) {
   statusMessage.textContent =
     message;
+}
+/* Availability archive controls */
+function hasUnsavedDraft() {
+  if (!currentMember || viewedArchiveId) return false;
+  const saved = new Map(allSlots.filter(s => s.person_name === currentMember)
+    .map(s => [slotKey(Number(s.weekday),Number(s.slot_index)),s.status]));
+  return saved.size !== draftSlots.size || [...draftSlots].some(([key,status]) => saved.get(key) !== status);
+}
+function updateArchiveControls() {
+  const blocked = archiveBusy || memberSaveBusy || availabilityRevision === null;
+  archiveHeading.textContent = viewedArchiveId ? "Archive: " + viewedArchiveName : "Current Availability";
+  archiveButton.hidden = !!viewedArchiveId;
+  archiveButton.disabled = blocked || allSlots.length === 0;
+  restoreButton.hidden = !viewedArchiveId;
+  restoreButton.disabled = blocked;
+  returnCurrentButton.hidden = !viewedArchiveId;
+  returnCurrentButton.disabled = archiveBusy || memberSaveBusy;
+  newMemberButton.disabled = blocked || !!viewedArchiveId;
+  saveButton.disabled = blocked || !!viewedArchiveId;
+  clearButton.disabled = blocked || !!viewedArchiveId;
+  memberSelect.disabled = archiveBusy || memberSaveBusy;
+  timezoneSelect.disabled = archiveBusy || memberSaveBusy;
+  for (const button of archiveListElement.querySelectorAll("button")) {
+    button.disabled = archiveBusy || memberSaveBusy || button.dataset.archiveId === viewedArchiveId;
+  }
+}
+function renderArchiveList() {
+  archiveListElement.replaceChildren();
+  if (!archiveList.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "No archives yet.";
+    archiveListElement.append(empty);
+    return;
+  }
+  for (const archive of archiveList) {
+    const row = document.createElement("div");
+    row.className = "availability-archive-row";
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "archive-link";
+    link.textContent = archive.name;
+    link.dataset.archiveId = archive.id;
+    link.setAttribute("aria-label", "View archive " + archive.name);
+    link.addEventListener("click", () => switchArchive(archive.id));
+    const meta = document.createElement("span");
+    meta.textContent = new Date(archive.created_at).toLocaleDateString("en-US",{year:"numeric",month:"short",day:"numeric"}) +
+      " · " + archive.member_count + " members";
+    row.append(link,meta);
+    archiveListElement.append(row);
+  }
+}
+function attachArchiveListeners() {
+  archiveButton.addEventListener("click", () => openArchiveAction("archive"));
+  restoreButton.addEventListener("click", () => openArchiveAction("restore"));
+  returnCurrentButton.addEventListener("click", () => switchArchive(null));
+  document.querySelector("#archive-action-cancel").addEventListener("click", () => { if (!archiveBusy) archiveDialog.close(); });
+  archiveDialog.addEventListener("cancel", e => { if (archiveBusy) e.preventDefault(); });
+  archiveForm.addEventListener("submit", submitArchiveAction);
+}
+async function switchArchive(id) {
+  if (archiveBusy || memberSaveBusy || id === viewedArchiveId) return;
+  finishRectangleDrag(false);
+  if (hasUnsavedDraft()) {
+    setStatus("Save your changes first, or select All members to discard the unsaved draft.");
+    return;
+  }
+  archiveBusy = true;
+  updateArchiveControls();
+  try {
+    currentMember = "";
+    await loadAvailability(id);
+    if (viewedArchiveId === id && id) archiveHeading.scrollIntoView({block:"center",behavior:"smooth"});
+  } finally {
+    archiveBusy = false;
+    updateArchiveControls();
+  }
+}
+function openArchiveAction(action) {
+  if (archiveBusy || memberSaveBusy || availabilityRevision === null) return;
+  finishRectangleDrag(false);
+  if (hasUnsavedDraft()) {
+    setStatus("Save your changes first, or select All members to discard the unsaved draft.");
+    return;
+  }
+  pendingArchiveAction = action;
+  archiveError.textContent = "";
+  archiveInput.value = "";
+  const restoring = action === "restore";
+  document.querySelector("#archive-action-title").textContent = restoring ? "Make archive current?" : "Archive current availability";
+  document.querySelector("#archive-action-description").textContent = restoring
+    ? 'All current availability will be permanently overwritten without an automatic backup. The selected archive will remain unchanged.'
+    : 'Save a read-only snapshot of all submitted availability, then clear Current Availability for new submissions.';
+  document.querySelector("#archive-action-label").textContent = restoring ? "Type OVERWRITE CURRENT to confirm" : "Archive name";
+  archiveInput.placeholder = restoring ? "OVERWRITE CURRENT" : "Fall 2026";
+  archiveSubmit.textContent = restoring ? "Overwrite Current" : "Archive & Clear";
+  archiveDialog.showModal();
+  archiveInput.focus();
+}
+async function submitArchiveAction(event) {
+  event.preventDefault();
+  if (archiveBusy || memberSaveBusy || availabilityRevision === null) return;
+  const action = pendingArchiveAction;
+  const value = archiveInput.value.trim();
+  const body = {action,revision:availabilityRevision};
+  if (action === "archive") {
+    if (!value || value.length > 100) { archiveError.textContent = "Enter an archive name."; return; }
+    body.name = value;
+  } else if (action === "restore") {
+    if (archiveInput.value !== "OVERWRITE CURRENT") { archiveError.textContent = "Type OVERWRITE CURRENT exactly."; return; }
+    body.archive_id = viewedArchiveId;
+    body.confirmation = archiveInput.value;
+  } else return;
+  archiveBusy = true;
+  archiveError.textContent = "";
+  archiveSubmit.disabled = true;
+  archiveInput.disabled = true;
+  document.querySelector("#archive-action-cancel").disabled = true;
+  updateArchiveControls();
+  try {
+    await availabilityRequest(AVAILABILITY_API_URL,{method:"POST",body:JSON.stringify(body)});
+    archiveDialog.close();
+    currentMember = "";
+    viewedArchiveId = null;
+    viewedArchiveName = null;
+    const loaded = await loadAvailability(null);
+    if (loaded) setStatus(action === "archive" ? "Archive saved. Current availability has been cleared." : "Archive restored as current. Previous current availability was overwritten.");
+    else setStatus("Operation succeeded, but the display could not reload. Refresh the page.");
+  } catch (error) {
+    archiveError.textContent = error.message || "Operation failed. Please reload and check the archive list before retrying.";
+  } finally {
+    archiveBusy = false;
+    archiveSubmit.disabled = false;
+    archiveInput.disabled = false;
+    document.querySelector("#archive-action-cancel").disabled = false;
+    updateArchiveControls();
+  }
 }

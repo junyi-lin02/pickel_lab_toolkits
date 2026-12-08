@@ -323,7 +323,7 @@ The API expects at least:
 | `status` | `green`, `yellow`, or `red` |
 | `updated_at` | Timestamp of last save |
 
-When a member saves, the API deletes that member's existing rows and inserts the current selection. Consequently, clearing all cells and saving removes that member's stored rows entirely.
+When a member saves, the API transactionally replaces that member's rows using the current revision. Consequently, clearing all cells and saving removes that member's stored rows entirely.
 
 ### Time-zone behavior
 
@@ -339,6 +339,16 @@ The interface currently presents the U.S. zones as:
 `availability-timezone-labels.js` keeps the presentation consistent with the Meeting Schedule and removes short labels such as `CDT` and `EDT` from user-facing text.
 
 If the stored schedule itself must change from 9:00 AM–5:00 PM or from Central Time, update both the frontend constants and the server validation logic. This is different from merely adding another display time zone.
+
+---
+
+### Availability Archives
+
+The Availability page supports immutable, named snapshots of the entire group's submitted availability. **Archive Current Availability** creates a snapshot and clears current submissions in one database transaction. The panel at the bottom opens an archive in read-only mode. **Make Current** requires typing `OVERWRITE CURRENT` exactly; it replaces current submissions without an automatic backup, while retaining the selected archive. Save any unsaved draft before archiving or viewing another schedule.
+
+The server uses the `public.availability_archive_operation` RPC, deployed in the Supabase migration named `availability_archives`. It maintains `availability_archives` (JSON snapshots and metadata) and `availability_archive_state` (a monotonic revision). All writes are serialized and stale revisions rejected. The RPC is security invoker and executable only by the server-side service role; both new tables have RLS enabled and no direct public access. Member saves are now transactional as well. The API continues to use the shared lab session, so any signed-in lab member may archive or restore; there is no separate admin role. No new environment variables are needed.
+
+The deployed migration must be installed before deploying this frontend/API to a new Supabase project. See the SQL migration recorded in Supabase migration history. Existing lab data is not altered during setup.
 
 ---
 

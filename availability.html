@@ -6,6 +6,7 @@
   <title>Weekly Availability · Pickel Lab Toolkits</title>
   <link rel="stylesheet" href="/site.css?v=1.1">
   <link rel="stylesheet" href="/site-shell.css?v=1.1">
+  <link rel="stylesheet" href="/availability-archives.css?v=1">
   <script src="/auth-guard.js?v=1.1"></script>
   <script src="/site-shell.js?v=1.1" defer></script>
 </head>
@@ -19,6 +20,14 @@
     </header>
 
     <section class="controls-card">
+      <div class="archive-toolbar">
+        <h2 id="availability-view-label">Current Availability</h2>
+        <div class="archive-toolbar-actions">
+          <button id="archive-current" type="button" disabled>Archive Current Availability</button>
+          <button id="return-current" type="button" hidden>Back to Current</button>
+          <button id="restore-archive" type="button" hidden>Make Current</button>
+        </div>
+      </div>
       <div class="member-controls">
         <label for="member-select">View</label>
         <select id="member-select">
@@ -71,6 +80,11 @@
     </div>
 
     <p id="status-message" class="status-message" role="status" aria-live="polite"></p>
+    <section class="controls-card availability-archives-panel" aria-labelledby="archives-title">
+      <h2 id="archives-title">Availability Archives</h2>
+      <p>View saved, read-only availability schedules. Select an archive to view or restore it.</p>
+      <div id="availability-archive-list" aria-live="polite"><p>Loading archives...</p></div>
+    </section>
   </main>
 
   <pickel-site-footer></pickel-site-footer>
@@ -89,6 +103,19 @@
     </form>
   </dialog>
 
+  <dialog id="archive-action-dialog">
+    <form id="archive-action-form">
+      <h2 id="archive-action-title">Archive availability</h2>
+      <p id="archive-action-description"></p>
+      <label id="archive-action-label" for="archive-action-input">Archive name</label>
+      <input id="archive-action-input" type="text" maxlength="100" required autocomplete="off" spellcheck="false">
+      <p id="archive-action-error" class="form-error" role="alert"></p>
+      <div class="dialog-buttons">
+        <button id="archive-action-cancel" type="button">Cancel</button>
+        <button id="archive-action-submit" class="primary-button" type="submit">Archive &amp; Clear</button>
+      </div>
+    </form>
+  </dialog>
   <script>
     window.pickelAuth.requireAuth().then(authenticated => {
       if (!authenticated) return;
@@ -98,7 +125,7 @@
       document.body.appendChild(timezoneLabelScript);
 
       const script = document.createElement("script");
-      script.src = "/availability.js?v=1.1-20260827";
+      script.src = "/availability.js?v=1.2-archives";
       document.body.appendChild(script);
     });
   </script>
