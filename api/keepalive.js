@@ -1,3 +1,4 @@
+import { readWithRetry } from "../lib/supabase-read-retry.js";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -51,13 +52,13 @@ export default async function handler(request, response) {
     // per day so the database receives real application traffic without
     // modifying lab data.
     for (let index = 0; index < KEEPALIVE_QUERY_COUNT; index += 1) {
-      const { error } = await database
+      const { error, status } = await readWithRetry(() => database
         .from("reservations")
         .select("id")
-        .limit(1);
+        .limit(1), "keepalive.read");
 
       if (error) {
-        console.error("Supabase keep-alive query failed:", error);
+        console.error("Supabase keep-alive query failed:", { status, code: error.code });
         return response.status(502).json({
           error: "Supabase keep-alive query failed.",
         });

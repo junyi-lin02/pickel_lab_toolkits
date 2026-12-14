@@ -1,3 +1,4 @@
+import { readWithRetry, isTransientReadFailure } from "../lib/supabase-read-retry.js";
 import crypto from "node:crypto";
 import {
   createClient,
@@ -221,8 +222,9 @@ async function handleGet(
   const {
     data,
     error,
+    status,
   } =
-    await database
+    await readWithRetry(() => database
       .from("reservations")
       .select(
         [
@@ -248,7 +250,7 @@ async function handleGet(
         {
           ascending: true,
         }
-      );
+      ), "reservations.read");
 
   if (error) {
     console.error(
@@ -256,11 +258,11 @@ async function handleGet(
       error
     );
 
-    return sendError(
-      response,
-      500,
-      "Could not load reservations."
-    );
+    if (isTransientReadFailure({error,status})) {
+      response.setHeader("Retry-After", "10");
+      return sendError(response, 503, "Database connection temporarily unavailable. Reservation status is unknown. Please refresh shortly.");
+    }
+    return sendError(response, 500, "Could not load reservations.");
   }
 
   return response

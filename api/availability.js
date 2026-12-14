@@ -1,3 +1,4 @@
+import { readWithRetry, isTransientReadFailure } from "../lib/supabase-read-retry.js";
 import crypto from "node:crypto";
 import {
   createClient,
@@ -119,9 +120,13 @@ async function handleGet(request,response) {
   if (archiveId !== undefined && (typeof archiveId !== "string" || !UUID_PATTERN.test(archiveId))) {
     return response.status(400).json({error:"Invalid archive ID."});
   }
-  const {data,error} = await database.rpc("availability_archive_operation", {
+  const {data,error,status} = await readWithRetry(() => database.rpc("availability_archive_operation", {
     p_action:"read", p_archive_id:archiveId ?? null
-  });
+  }), "availability.read");
+  if (isTransientReadFailure({error,status})) {
+    response.setHeader("Retry-After", "10");
+    return response.status(503).json({error:"Database connection temporarily unavailable. Please refresh shortly."});
+  }
   if(error) return rpcError(response,error);
   const slots = Array.isArray(data?.slots) ? data.slots : [];
   const members =
